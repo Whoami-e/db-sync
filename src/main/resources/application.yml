@@ -1,0 +1,44 @@
+# ============================================================================
+# 公共配置（所有环境共享）
+# 环境差异全部在 application-dev.yml / application-prod.yml 里
+#
+#   本地开发：  mvn spring-boot:run                     （默认 dev）
+#   生产运行：  java -jar app.jar --spring.profiles.active=prod
+#               或设置环境变量 SPRING_PROFILES_ACTIVE=prod
+# ============================================================================
+spring:
+  application:
+    name: gauss-oracle-sync
+  profiles:
+    active: dev
+  main:
+    banner-mode: off
+
+server:
+  port: 18080
+
+logging:
+  level:
+    root: info
+    com.example.sync: info
+    # 想看真实 SQL 与绑定参数时，在对应环境的 profile 里打开：
+    # com.example.sync.mapper: debug
+
+sync:
+  # 任务没写 cron 时用这个（6 段式：秒 分 时 日 月 周）
+  default-cron: "0 15 2 * * ?"
+  # 运行时改 cron 的落盘目录
+  cron-store: ./conf
+  # 执行记录（NDJSON，一个任务一天一个文件）
+  run-log-dir: ./conf/runs
+  run-log-retention-days: 30
+  # 失败重试（含首次）
+  retry-max-attempts: 3
+  retry-interval-seconds: 300
+  # 任务级超时（分钟），到点停止后续表并释放锁
+  task-timeout-minutes: 120
+  # 同步过程中每隔多少秒打一条 INFO 进度日志（行数/页数/耗时/吞吐/游标）
+  # 长时间迁移时不用干等；0 表示关闭
+  progress-log-interval-seconds: 30
+  # /ops/health 判定"太久没成功"的阈值
+  health-max-stale-hours: 26

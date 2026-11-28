@@ -1,0 +1,125 @@
+# ============================================================================
+# 生产环境（直接改这个文件，不需要环境变量）
+#
+#   启动：java -jar gauss-oracle-sync-1.0.0.jar --spring.profiles.active=prod
+#
+# 需要你改的只有三处：
+#   1. sources.gauss 下的 url / username / password / password-public-key
+#   2. targets.oracle 下的 url / username / password / password-public-key
+#   3. tasks 下的 cron（按你的时间窗）
+#
+# 密码：每个库用各自的 RSA 公钥加密，互不影响。
+#   生成方式见 README 第 8 节；公钥填 password-public-key，密文填 password。
+#   password-public-key 留空 = 该库密码按明文处理。
+#   非 H2 库密码为空会启动失败（防止忘了填）。
+# ============================================================================
+server:
+  port: 18080
+  # 只监听本机：/ops/* 没有鉴权，暴露到网络等于谁都能触发同步。
+  # 如果监控平台在别的机器上轮询 /ops/health，改成 0.0.0.0 并用防火墙白名单限制来源。
+  address: 127.0.0.1
+  shutdown: graceful
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+logging:
+  level:
+    root: info
+    com.example.sync: info
+    # 生产不要开 mapper 的 debug：日志量极大，且会打印数据内容
+    # com.example.sync.mapper: debug
+  file:
+    name: ./logs/sync.log
+  logback:
+    rollingpolicy:
+      max-file-size: 100MB
+      max-history: 30
+      total-size-cap: 3GB
+
+sync:
+  # 生产必须 false：真库上不会建表灌数据
+  demo-init: false
+  # 首次上线或变更后，先 true 跑一轮确认行数，再改回 false
+  dry-run: false
+
+  # 读一页 2000 行：大幅减少网络往返（实测 500→2000 读吞吐约提升 4 倍）
+  read-page-size: 2000
+  # 一批 1000 行：按行 MERGE + JDBC batch，实测比 500 更快
+  write-batch-size: 1000
+  # 每 30 秒打一条 INFO 进度日志：已迁移行数/页数/耗时/吞吐/游标
+  progress-log-interval-seconds: 30
+
+  # 任务级超时：防止单表卡住导致之后每天的调度都被"上一轮还在跑"跳过
+  # 按最大表的耗时留 1.5 倍余量
+  task-timeout-minutes: 180
+
+  # 失败自动重试：覆盖网络抖动、数据库重启、短暂锁等待
+  retry-max-attempts: 3
+  retry-interval-seconds: 300
+
+  # 执行记录保留 30 天，够查一个月的"某天跑没跑"
+  run-log-dir: ./conf/runs
+  run-log-retention-days: 30
+
+  # 超过 26 小时没有成功记录 → /ops/health 返回 503
+  health-max-stale-hours: 26
+
+  druid:
+    # 启动时建立 1 个连接，尽早暴露"库连不上"
+    initial-size: 1
+    min-idle: 2
+    # 单线程同步用不到太多连接；留余量给 Ops 查询与监控
+    max-active-per-source: 12
+    max-active-target: 16
+    # 取连接最多等 10 秒，避免任务长时间挂在等连接上
+    max-wait: 10000
+    # 空闲连接检测：5 分钟回收、10 分钟空闲淘汰
+    time-between-eviction-runs-millis: 60000
+    min-evictable-idle-time-millis: 600000
+    # 生产关闭监控页（无鉴权）；需要时改成 true 并配合防火墙限制
+    stat-view-servlet: false
+
+  # ---------------- 源库：高斯 ----------------
+  sources:
+    gauss:
+      # 高斯 A 兼容模式；仅用于日志标识
+      compat: A
+      # 优先用华为官方驱动 com.huawei.gaussdb.jdbc.Driver + jdbc:gaussdb://
+      driver: org.postgresql.Driver
+      url: jdbc:postgresql://10.0.0.11:5432/biz?currentSchema=public&ApplicationName=sync-job
+      username: sync_ro
+      # 【该库自己的公钥】留空 = 明文；填了则 password 必须是配套密文
+      password-public-key: ""
+      # 【该库自己的密文】用 tools/PasswordTool 生成
+      password: ""
+
+  # ---------------- 目标库：Oracle ----------------
+  targets:
+    oracle:
+      driver: oracle.jdbc.OracleDriver
+      url: jdbc:oracle:thin:@10.0.0.21:1521/ORCLPDB1
+      username: sync_rw
+      # 【该库自己的公钥】与高斯那对不通用
+      password-public-key: ""
+      password: ""
+
+  # ---------------- 任务 ----------------
+  # 生产建议把两个任务的执行时间错开，避免同一时刻抢同一个连接池
+  tasks:
+    order-migration:
+      name: 订单迁移
+      cron: "0 15 2 * * ?"
+      enabled: true
+      # 参数完全自由：框架不解释，原样传给 Job。
+      # 日期支持 2026-11-20 / T（今天）/ T-1（昨天）/ T-3 / yesterday
+      params:
+        targetDate: "T-1"
+    member-sync:
+      name: 会员同步
+      cron: "0 45 2 * * ?"
+      enabled: true
+      # 不同任务口径可以不同：这个任务如果也取昨天，就写 T-1；取当天写 T
+      params:
+        targetDate: "T-1"

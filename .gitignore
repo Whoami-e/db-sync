@@ -1,0 +1,11 @@
+target/
+conf/
+logs/
+*.log
+.idea/
+*.iml
+.DS_Store
+run/
+
+# 本地 AI 记忆索引
+.memsearch/

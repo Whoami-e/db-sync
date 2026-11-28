@@ -1,0 +1,45 @@
+# ============================================================================
+# systemd 单元（可选，用了它就不用 bin/startup.sh 了）
+#
+#   1) 把应用放到 /opt/gauss-oracle-sync（jar、conf/、logs/、run/ 同级）
+#   2) cp deploy/gauss-oracle-sync.service /etc/systemd/system/
+#   3) systemctl daemon-reload
+#   4) systemctl enable --now gauss-oracle-sync
+#
+#   查看：systemctl status gauss-oracle-sync
+#   重启：systemctl restart gauss-oracle-sync
+#   停止：systemctl stop gauss-oracle-sync
+# ============================================================================
+[Unit]
+Description=gauss-oracle-sync (GaussDB -> Oracle 定时同步)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dbsync
+Group=dbsync
+WorkingDirectory=/opt/gauss-oracle-sync
+
+# profile 与外部配置目录；conf/ 下的文件会覆盖 jar 内的同名配置
+ExecStart=/usr/bin/java -server -Xms1g -Xmx1g \
+  -XX:+UseG1GC -XX:MaxGCPauseMillis=200 \
+  -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/opt/gauss-oracle-sync/logs \
+  -Duser.timezone=Asia/Shanghai -Dfile.encoding=UTF-8 \
+  -jar /opt/gauss-oracle-sync/gauss-oracle-sync-1.0.0.jar \
+  --spring.profiles.active=prod \
+  --spring.config.additional-location=optional:file:/opt/gauss-oracle-sync/conf/
+
+# 代码里 @PreDestroy 会停掉调度线程，正常退出码可能是 143(SIGTERM)
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10
+
+# 同步任务会开较多连接与文件句柄
+LimitNOFILE=65535
+
+StandardOutput=append:/opt/gauss-oracle-sync/logs/console.log
+StandardError=append:/opt/gauss-oracle-sync/logs/console.log
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,95 @@
+# ============================================================================
+# 开发环境（默认激活）
+#
+# 本地没有高斯和 Oracle，用两个 H2 内存库模拟：
+#   源：H2 MODE=PostgreSQL  → 模拟【高斯数据库】
+#   目标：H2 MODE=Oracle    → 模拟【Oracle】
+#
+# demo-init=true 时启动会自动建表并灌入样例数据（业务日期为"昨天"）。
+# 数据随进程销毁，可以放心反复跑。
+# ============================================================================
+logging:
+  level:
+    com.example.sync: debug
+    # 打开可以看到每条 SQL 与参数（日志量很大，用完关掉）
+    # com.example.sync.mapper: debug
+
+sync:
+  # 本地直接写库，方便看效果；想只看行数就改成 true
+  dry-run: false
+  # 建表 + 灌样例数据（只对 H2 生效）
+  demo-init: true
+  # 小批量，便于日志观察
+  read-page-size: 1000
+  write-batch-size: 500
+  # 本地调小间隔，联调大数据量时更容易看到进度日志
+  progress-log-interval-seconds: 5
+  # 本地失败快速暴露，不要等 2 小时
+  task-timeout-minutes: 30
+  retry-max-attempts: 2
+  retry-interval-seconds: 10
+
+  druid:
+    # 本地不加密（H2 空密码），生产见 application-prod.yml
+    initial-size: 0
+    min-idle: 1
+    max-active-per-source: 4
+    max-active-target: 4
+    max-wait: 5000
+    # 本地开监控页方便排查
+    stat-view-servlet: true
+    stat-view-allow: 127.0.0.1
+    stat-view-username: druid
+    stat-view-password: druid
+
+  sources:
+    # 演示 2：Oracle -> 高斯 的源（H2 Oracle 模式模拟）
+    oracle:
+      dialect: oracle
+      driver: org.h2.Driver
+      url: jdbc:h2:mem:oracle_src;MODE=Oracle;DB_CLOSE_DELAY=-1
+      username: sa
+      password: ""
+
+    gauss:
+      compat: A
+      driver: org.h2.Driver
+      url: jdbc:h2:mem:gauss;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+      username: sa
+      password: ""
+
+  targets:
+    # 演示 2：Oracle -> 高斯 的目标（H2 PostgreSQL 模式模拟，无 MERGE）
+    gauss:
+      dialect: gauss
+      driver: org.h2.Driver
+      url: jdbc:h2:mem:gauss_tgt;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+      username: sa
+      password: ""
+
+    oracle:
+      driver: org.h2.Driver
+      url: jdbc:h2:mem:oracle;MODE=Oracle;DB_CLOSE_DELAY=-1
+      username: sa
+      password: ""
+
+  tasks:
+    order-migration:
+      name: 订单迁移
+      cron: "0 15 2 * * ?"
+      enabled: true
+      # 参数完全自由，由 Job 自己解释；这里用 targetDate 约定
+      params:
+        targetDate: "T-1"        # 昨天；也支持 T（今天）、T-3、2026-11-20
+    member-sync:
+      name: 会员同步
+      cron: "0 45 2 * * ?"
+      enabled: true
+      params:
+        targetDate: "T-1"
+    oracle-to-gauss:
+      name: Oracle 到高斯（演示）
+      cron: "0 30 3 * * ?"
+      enabled: true
+      params:
+        targetDate: "T-1"
