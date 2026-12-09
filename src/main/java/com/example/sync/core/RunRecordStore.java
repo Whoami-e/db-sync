@@ -9,6 +9,9 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,6 +69,38 @@ public class RunRecordStore {
 
     public RunRecord latestOf(String taskId) {
         return latest.get(taskId);
+    }
+
+    /**
+     * 读取某个任务最近 N 条执行记录（跨天，按开始时间倒序）。
+     * <p>执行记录是 NDJSON、一天一个文件；保留 30 天、每天几条，全量读入排序的开销可以忽略。
+     */
+    public List<RunRecord> list(String taskId, int limit) {
+        Path dir = root.resolve(taskId);
+        if (!Files.isDirectory(dir)) {
+            return Collections.emptyList();
+        }
+        List<RunRecord> all = new ArrayList<RunRecord>();
+        try (Stream<Path> files = Files.list(dir)) {
+            files.filter(p -> p.getFileName().toString().endsWith(".ndjson"))
+                    .forEach(p -> readInto(p, all));
+        } catch (IOException e) {
+            log.warn("读取执行记录目录失败: {}", dir, e);
+        }
+        all.sort(Comparator.comparingLong(RunRecord::getStartTime).reversed());
+        return all.size() > limit ? all.subList(0, limit) : all;
+    }
+
+    private void readInto(Path file, List<RunRecord> into) {
+        try {
+            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                if (!line.trim().isEmpty()) {
+                    into.add(mapper.readValue(line, RunRecord.class));
+                }
+            }
+        } catch (IOException e) {
+            log.warn("读取执行记录失败: {}", file, e);
+        }
     }
 
     /** 读指定执行日期的最后一次尝试（进程重启后也能查到） */

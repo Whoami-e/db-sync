@@ -492,3 +492,46 @@ sync:
 | `mapper/GaussOrderTargetMapper.java` | 目标端：`UPDATE` + `INSERT ... NOT EXISTS` |
 | `job/OracleToGaussOrdersJob.java` | 任务 `oracle-to-gauss` 的同步单元 |
 | `test/OracleToGaussSyncTest.java` | 集成测试：翻页、更新分支、插入分支、幂等 |
+
+## 15. 运维控制台
+
+内置一个纯静态控制台，不需要前端构建、不需要额外依赖。
+
+### 15.1 地址
+
+```
+http://服务器:18080/console
+```
+
+（`/console` 会 302 到 `/console/index.html`；根路径 `/` 也会跳过去。）
+
+### 15.2 功能
+
+| 区域 | 内容 |
+|---|---|
+| 任务表 | 任务名、源→目标、状态徽标、最近执行时间、行数、耗时、cron、**下次触发时间** |
+| 操作 | 立即执行、查看记录、改 cron（弹窗输入，保存即生效并落盘） |
+| 手动触发 | 选任务 + 动态添加参数（键值对）+ 快捷 targetDate（昨天/今天/T-3） |
+| 执行记录 | 按任务过滤、最近 N 条；显示状态、行数、耗时、成功/失败/跳过表数、参数、错误 |
+| 健康 | 顶部徽标直接显示 `/ops/health` 的 200/503，30 秒自动刷新 |
+
+### 15.3 依赖的接口
+
+| 接口 | 用途 |
+|---|---|
+| `GET /ops/tasks` | 任务、表链、cron、`nextFireTime`、params |
+| `GET /ops/status` | 每个任务最近一次结果 |
+| `GET /ops/health` | 健康状态（200/503） |
+| `GET /ops/history?task=&limit=` | 执行记录（读 `conf/runs/*.ndjson`） |
+| `POST /ops/run` | 手动触发，除 task 外的参数都作为任务参数 |
+| `POST /ops/cron` | 修改 cron |
+
+### 15.4 安全
+
+控制台和 `/ops/*` **没有鉴权**，默认只监听 `127.0.0.1`。
+
+- 自己用：SSH 隧道（`ssh -L 18080:127.0.0.1:18080 user@server`）后访问；
+- 给一两个人用：把 `server.address` 改成内网 IP，并用防火墙限制来源；
+- 不要直接暴露到公网。
+
+页面代码在 `src/main/resources/static/console/index.html`，单文件（HTML+CSS+JS 内嵌），改完重新打包即可，不用重启也能刷新看到（静态资源）。

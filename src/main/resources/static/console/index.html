@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>同步控制台</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --line:#e3e6ea; --text:#1f2329; --muted:#6b7280;
+          --green:#1a7f37; --red:#cf222e; --amber:#9a6700; --blue:#0b6bcb; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px;
+           background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:10; }
+  header h1 { font-size:16px; margin:0 8px 0 0; }
+  main { padding:16px 20px; max-width:1200px; margin:0 auto; display:flex; flex-direction:column; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; }
+  .card h2 { font-size:14px; margin:0 0 10px; color:var(--muted); font-weight:600; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; white-space:nowrap; }
+  tr:last-child td { border-bottom:none; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; }
+  .ok { background:#e6f4ea; color:var(--green); }
+  .bad { background:#fde8e8; color:var(--red); }
+  .warn { background:#fff4d6; color:var(--amber); }
+  .neutral { background:#eef1f4; color:var(--muted); }
+  .muted { color:var(--muted); font-size:12px; }
+  button { font:inherit; padding:5px 10px; border:1px solid var(--line); background:#fff;
+           border-radius:6px; cursor:pointer; }
+  button:hover { border-color:#c8ccd2; background:#fafbfc; }
+  button.primary { background:var(--blue); color:#fff; border-color:var(--blue); }
+  button.link { border:none; background:none; color:var(--blue); padding:2px 4px; }
+  input, select { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:10px; }
+  .param-row { display:flex; gap:8px; margin-bottom:6px; }
+  .param-row input { flex:1; }
+  .result { background:#0f172a; color:#e2e8f0; padding:10px; border-radius:6px;
+            white-space:pre-wrap; font-size:12px; max-height:220px; overflow:auto; margin:10px 0 0; }
+  .err { color:var(--red); font-size:12px; max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .toast { position:fixed; right:20px; bottom:20px; background:#1f2329; color:#fff;
+           padding:10px 14px; border-radius:8px; opacity:0; transition:opacity .2s; pointer-events:none; }
+  .toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>同步控制台</h1>
+  <span id="health" class="badge neutral">检查中…</span>
+  <button onclick="loadAll()">刷新</button>
+  <span id="updated" class="muted"></span>
+</header>
+
+<main>
+  <section class="card">
+    <h2>任务</h2>
+    <table>
+      <thead><tr>
+        <th>任务</th><th>源 → 目标</th><th>状态</th><th>最近执行</th><th>行数</th>
+        <th>耗时</th><th>cron</th><th>下次触发</th><th>操作</th>
+      </tr></thead>
+      <tbody id="taskBody"></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>手动触发 / 补数</h2>
+    <div class="row">
+      <label>任务 <select id="runTask"></select></label>
+      <button class="primary" onclick="submitRun()">提交</button>
+    </div>
+    <div id="paramRows"></div>
+    <div class="row" style="margin-top:6px">
+      <button class="link" onclick="addParam()">+ 添加参数</button>
+      <span class="muted">快捷 targetDate：</span>
+      <button class="link" onclick="addParam('targetDate','T-1')">昨天</button>
+      <button class="link" onclick="addParam('targetDate','T')">今天</button>
+      <button class="link" onclick="addParam('targetDate','T-3')">三天前</button>
+    </div>
+    <pre id="runResult" class="result" style="display:none"></pre>
+  </section>
+
+  <section class="card">
+    <h2>执行记录</h2>
+    <div class="row">
+      <select id="histTask"><option value="">全部任务</option></select>
+      <input id="histLimit" type="number" value="50" min="1" max="200" style="width:80px">
+      <button onclick="loadHistory()">查询</button>
+    </div>
+    <table>
+      <thead><tr>
+        <th>开始时间</th><th>任务</th><th>状态</th><th>行数</th><th>耗时</th>
+        <th>成功/失败/跳过</th><th>参数</th><th>错误</th>
+      </tr></thead>
+      <tbody id="histBody"></tbody>
+    </table>
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let TASKS = [];
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+function fmtTime(ms) {
+  if (!ms) return '—';
+  const d = new Date(ms);
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' '
+       + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+function fmtDuration(ms) {
+  if (ms == null) return '—';
+  return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s';
+}
+
+function statusBadge(status) {
+  const span = document.createElement('span');
+  let cls = 'neutral';
+  if (status === 'SUCCESS') cls = 'ok';
+  else if (status === 'FAILED' || status === 'TIMEOUT') cls = 'bad';
+  else if (status === 'PARTIAL') cls = 'warn';
+  span.className = 'badge ' + cls;
+  span.textContent = status || 'NEVER';
+  return span;
+}
+
+function td(text, cls) {
+  const el = document.createElement('td');
+  el.textContent = text == null ? '' : String(text);
+  if (cls) el.className = cls;
+  return el;
+}
+
+async function loadAll() {
+  try {
+    const [tasks, status, health] = await Promise.all([
+      fetch('/ops/tasks').then(r => r.json()),
+      fetch('/ops/status').then(r => r.json()),
+      fetch('/ops/health').then(async r => ({ code: r.status, body: await r.json() }))
+    ]);
+    TASKS = tasks;
+    renderTasks(tasks, status);
+    renderHealth(health);
+    fillSelects(tasks);
+    $('#updated').textContent = '更新于 ' + new Date().toLocaleTimeString();
+  } catch (e) {
+    toast('加载失败：' + e.message);
+  }
+}
+
+function renderHealth(h) {
+  const el = $('#health');
+  const ok = h.code === 200;
+  el.className = 'badge ' + (ok ? 'ok' : 'bad');
+  el.textContent = ok ? '健康' : '异常';
+  el.title = ok ? '所有任务最近一次都成功' : (h.body.problems || []).join('\n');
+}
+
+function renderTasks(tasks, statuses) {
+  const byId = {};
+  statuses.forEach(s => { byId[s.task] = s; });
+
+  const body = $('#taskBody');
+  body.textContent = '';
+
+  tasks.forEach(t => {
+    const s = byId[t.id] || {};
+    const tr = document.createElement('tr');
+
+    tr.appendChild(td(t.name || t.id));
+    tr.appendChild(td((t.source || '?') + ' → ' + (t.target || '?')));
+
+    const stTd = document.createElement('td');
+    stTd.appendChild(statusBadge(s.status || 'NEVER'));
+    tr.appendChild(stTd);
+
+    tr.appendChild(td(fmtTime(s.endTime)));
+    tr.appendChild(td(s.rows == null ? '—' : s.rows));
+    tr.appendChild(td(fmtDuration(s.durationMs)));
+    tr.appendChild(td(t.cron || '—', 'muted'));
+    tr.appendChild(td(t.nextFireTime || '—', 'muted'));
+
+    const op = document.createElement('td');
+    const runBtn = document.createElement('button');
+    runBtn.textContent = '执行';
+    runBtn.onclick = () => quickRun(t.id);
+    const histBtn = document.createElement('button');
+    histBtn.textContent = '记录';
+    histBtn.onclick = () => { $('#histTask').value = t.id; loadHistory(); };
+    const cronBtn = document.createElement('button');
+    cronBtn.textContent = '改 cron';
+    cronBtn.onclick = () => editCron(t.id, t.cron);
+    op.append(runBtn, histBtn, cronBtn);
+    tr.appendChild(op);
+
+    if (s.error) {
+      tr.title = s.error;
+    }
+    body.appendChild(tr);
+  });
+}
+
+function fillSelects(tasks) {
+  const runSel = $('#runTask');
+  const histSel = $('#histTask');
+  const keepRun = runSel.value;
+  const keepHist = histSel.value;
+  runSel.textContent = '';
+  histSel.textContent = '';
+  const all = document.createElement('option');
+  all.value = '';
+  all.textContent = '全部任务';
+  histSel.appendChild(all);
+  tasks.forEach(t => {
+    const o1 = document.createElement('option');
+    o1.value = t.id;
+    o1.textContent = (t.name || t.id) + '（' + t.id + '）';
+    runSel.appendChild(o1);
+    if (t.enabled) {
+      const o2 = o1.cloneNode(true);
+      histSel.appendChild(o2);
+    }
+  });
+  if (keepRun) runSel.value = keepRun;
+  if (keepHist) histSel.value = keepHist;
+}
+
+async function quickRun(id) {
+  if (!confirm('立即执行任务 ' + id + '？（使用任务自带参数）')) return;
+  const body = new URLSearchParams({ task: id });
+  const r = await fetch('/ops/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body
+  });
+  toast(await r.text());
+  setTimeout(loadAll, 1500);
+}
+
+async function editCron(id, current) {
+  const expr = prompt('cron 表达式（秒 分 时 日 月 周）', current || '');
+  if (expr == null) return;
+  const trimmed = expr.trim();
+  if (!trimmed) return;
+  const body = new URLSearchParams({ task: id, expr: trimmed });
+  const r = await fetch('/ops/cron', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body
+  });
+  const text = await r.text();
+  toast(r.ok ? text : ('失败：' + text));
+  if (r.ok) loadAll();
+}
+
+function addParam(key, value) {
+  const wrap = document.createElement('div');
+  wrap.className = 'param-row';
+
+  const k = document.createElement('input');
+  k.className = 'pk';
+  k.placeholder = '参数名，例如 targetDate';
+  k.value = key || '';
+
+  const v = document.createElement('input');
+  v.className = 'pv';
+  v.placeholder = '参数值，例如 T-1';
+  v.value = value || '';
+
+  const del = document.createElement('button');
+  del.textContent = '删除';
+  del.onclick = () => wrap.remove();
+
+  wrap.append(k, v, del);
+  $('#paramRows').appendChild(wrap);
+}
+
+async function submitRun() {
+  const params = new URLSearchParams();
+  params.set('task', $('#runTask').value);
+  document.querySelectorAll('.param-row').forEach(row => {
+    const k = row.querySelector('.pk').value.trim();
+    const v = row.querySelector('.pv').value.trim();
+    if (k) params.set(k, v);
+  });
+
+  const out = $('#runResult');
+  out.style.display = 'block';
+  out.textContent = '提交中…';
+
+  try {
+    const r = await fetch('/ops/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params
+    });
+    const text = await r.text();
+    out.textContent = 'HTTP ' + r.status + '\n' + text;
+    setTimeout(loadAll, 1500);
+  } catch (e) {
+    out.textContent = '请求失败：' + e.message;
+  }
+}
+
+async function loadHistory() {
+  const task = $('#histTask').value;
+  const limit = $('#histLimit').value || 50;
+  const qs = new URLSearchParams({ limit });
+  if (task) qs.set('task', task);
+
+  const body = $('#histBody');
+  body.textContent = '';
+  try {
+    const list = await fetch('/ops/history?' + qs).then(r => r.json());
+    list.forEach(r => {
+      const tr = document.createElement('tr');
+      tr.appendChild(td(fmtTime(r.startTime)));
+      tr.appendChild(td(r.task));
+      const st = document.createElement('td');
+      st.appendChild(statusBadge(r.status));
+      tr.appendChild(st);
+      tr.appendChild(td(r.rows));
+      tr.appendChild(td(fmtDuration(r.durationMs)));
+      tr.appendChild(td(r.successTables + ' / ' + r.failedTables + ' / ' + r.skippedTables));
+      tr.appendChild(td(JSON.stringify(r.params || {}), 'muted'));
+      tr.appendChild(td(r.error || '', 'err'));
+      if (r.error) tr.title = r.error;
+      body.appendChild(tr);
+    });
+  } catch (e) {
+    toast('加载记录失败：' + e.message);
+  }
+}
+
+loadAll();
+loadHistory();
+setInterval(loadAll, 30000);
+</script>
+</body>
+</html>
